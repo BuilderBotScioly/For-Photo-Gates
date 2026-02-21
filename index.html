@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Vernier Photogate Hovercraft Timer</title>
+
+  <!-- Vernier Go Direct JS (UMD) -->
+  <script src="https://unpkg.com/@vernier/godirect/dist/godirect.min.umd.js"></script>
+
+  <style>
+    :root{--bg:#0b1020;--card:#121a33;--text:#eef2ff;--muted:#aab3d6;--border:rgba(255,255,255,.12)}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text)}
+    .wrap{max-width:980px;margin:0 auto;padding:16px}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin-top:12px}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    .pill{display:inline-block;padding:4px 8px;border-radius:999px;border:1px solid var(--border);background:rgba(255,255,255,.06);color:var(--muted);font-size:12px}
+    .time{font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:46px;font-weight:900;text-align:center;margin:10px 0}
+    button{border:1px solid var(--border);background:rgba(255,255,255,.08);color:var(--text);padding:10px 12px;border-radius:12px;font-weight:800;cursor:pointer}
+    .primary{border-color:rgba(110,168,254,.45);background:rgba(110,168,254,.18)}
+    .ok{border-color:rgba(81,207,102,.55);background:rgba(81,207,102,.14)}
+    .danger{border-color:rgba(255,107,107,.5);background:rgba(255,107,107,.14)}
+    input,select{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:rgba(255,255,255,.06);color:var(--text);outline:none}
+    label{font-size:12px;color:var(--muted)}
+    table{width:100%;border-collapse:collapse;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+    th,td{padding:10px;border-bottom:1px solid rgba(255,255,255,.08);font-size:13px;vertical-align:top}
+    th{color:var(--muted);font-size:12px;text-align:left;background:rgba(255,255,255,.05)}
+    tr:last-child td{border-bottom:none}
+    .mono{font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+    .small{font-size:12px;color:var(--muted);line-height:1.35}
+  </style>
+</head>
+
+<body>
+<div class="wrap">
+  <h2 style="margin:6px 0 0">Vernier Photogate Hovercraft Timer</h2>
+  <div class="small" style="margin-top:6px">
+    Works in Chrome/Edge that supports Web Bluetooth. Uses Vernier Go Direct JS.  [oai_citation:2‡GitHub](https://github.com/VernierST/godirect-js)
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        Status: <span class="pill" id="status">Not connected</span>
+        <span class="pill" id="deviceName">—</span>
+      </div>
+      <div class="row">
+        <button class="primary" id="connectBtn">Connect</button>
+        <button id="disconnectBtn" disabled>Disconnect</button>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:12px">
+      <div style="flex:1;min-width:240px">
+        <label>Start gate sensor</label>
+        <select id="startSensorSel" disabled></select>
+      </div>
+      <div style="flex:1;min-width:240px">
+        <label>Finish gate sensor</label>
+        <select id="finishSensorSel" disabled></select>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;align-items:flex-end">
+      <div style="flex:1;min-width:240px">
+        <label>Mode</label>
+        <select id="modeSel" disabled>
+          <option value="twoGate">Two-gate: Start sensor → Finish sensor</option>
+          <option value="sameGate">Same-gate: first block → second block</option>
+        </select>
+      </div>
+      <div>
+        <button class="ok" id="armBtn" disabled>Arm for next run</button>
+        <button class="danger" id="resetBtn" disabled>Reset</button>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:10px;justify-content:space-between">
+      <div>Start state: <span class="pill" id="startState">?</span></div>
+      <div>Finish state: <span class="pill" id="finishState">?</span></div>
+    </div>
+
+    <div class="time mono" id="timeDisplay">00:00.000</div>
+    <div class="small" style="text-align:center" id="timerState">Choose sensors, then Arm.</div>
+
+    <div style="margin-top:12px">
+      <label>Label (team / trial / notes)</label>
+      <input id="labelInput" placeholder="e.g., Team 12 - Trial 2" />
+    </div>
+
+    <div class="row" style="margin-top:10px">
+      <button class="ok" id="saveBtn">Save Run</button>
+      <button id="exportBtn">Export CSV</button>
+      <button class="danger" id="clearBtn">Clear All</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div style="font-weight:900">Runs</div>
+      <div class="pill" id="countPill">0</div>
+    </div>
+    <div style="overflow:auto;margin-top:10px">
+      <table>
+        <thead><tr><th>Label</th><th>Time</th><th>Timestamp</th><th>Action</th></tr></thead>
+        <tbody id="runsBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Storage
+  const STORAGE_KEY = "hc_vernier_runs:v1";
+  let runs = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+  const saveRuns = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(runs));
+
+  // UI
+  const statusEl = document.getElementById("status");
+  const deviceNameEl = document.getElementById("deviceName");
+  const connectBtn = document.getElementById("connectBtn");
+  const disconnectBtn = document.getElementById("disconnectBtn");
+  const startSensorSel = document.getElementById("startSensorSel");
+  const finishSensorSel = document.getElementById("finishSensorSel");
+  const modeSel = document.getElementById("modeSel");
+  const armBtn = document.getElementById("armBtn");
+  const resetBtn = document.getElementById("resetBtn");
+  const startStateEl = document.getElementById("startState");
+  const finishStateEl = document.getElementById("finishState");
+  const timeDisplay = document.getElementById("timeDisplay");
+  const timerStateEl = document.getElementById("timerState");
+  const labelInput = document.getElementById("labelInput");
+  const saveBtn = document.getElementById("saveBtn");
+  const exportBtn = document.getElementById("exportBtn");
+  const clearBtn = document.getElementById("clearBtn");
+  const runsBody = document.getElementById("runsBody");
+  const countPill = document.getElementById("countPill");
+
+  function fmt(ms){
+    const m=Math.floor(ms/60000), s=Math.floor((ms%60000)/1000), mm=Math.floor(ms%1000);
+    return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${String(mm).padStart(3,'0')}`;
+  }
+
+  function renderRuns(){
+    countPill.textContent = String(runs.length);
+    runsBody.innerHTML = "";
+    if(runs.length === 0){
+      const tr=document.createElement("tr");
+      const td=document.createElement("td");
+      td.colSpan=4; td.className="small";
+      td.textContent="No runs yet.";
+      tr.appendChild(td);
+      runsBody.appendChild(tr);
+      return;
+    }
+    runs.forEach((r, idx) => {
+      const tr=document.createElement("tr");
+      tr.innerHTML = `
+        <td>${escapeHtml(r.label)}</td>
+        <td class="mono">${r.time}</td>
+        <td>${new Date(r.ts).toLocaleString()}</td>
+        <td><button class="danger" data-i="${idx}">Delete</button></td>
+      `;
+      runsBody.appendChild(tr);
+    });
+    runsBody.querySelectorAll("button[data-i]").forEach(btn=>{
+      btn.onclick = () => {
+        const i = Number(btn.getAttribute("data-i"));
+        runs.splice(i,1); saveRuns(); renderRuns();
+      };
+    });
+  }
+  function escapeHtml(s){
+    return String(s||"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  function csvEscape(v){
+    const s = String(v ?? "");
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s;
+  }
+  function exportCSV(){
+    if(runs.length===0) return alert("No runs to export.");
+    const rows = [["Label","Time (ms)","Time","Timestamp"].join(",")];
+    runs.slice().reverse().forEach(r=>{
+      rows.push([csvEscape(r.label), r.ms, csvEscape(r.time), csvEscape(new Date(r.ts).toISOString())].join(","));
+    });
+    const blob = new Blob([rows.join("\n")], {type:"text/csv;charset=utf-8"});
+    const a=document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `hovercraft_photogate_${new Date().toISOString().slice(0,10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  // Timing state
+  let armed = false;
+  let startMs = null;
+  let finishMs = null;
+  let liveElapsed = 0;
+  let raf = null;
+
+  function resetTimingUI(){
+    armed = false;
+    startMs = null;
+    finishMs = null;
+    liveElapsed = 0;
+    timeDisplay.textContent = "00:00.000";
+    timerStateEl.textContent = "Choose sensors, then Arm.";
+    if(raf) cancelAnimationFrame(raf);
+    raf = null;
+  }
+  function arm(){
+    resetTimingUI();
+    armed = true;
+    timerStateEl.textContent = "Armed. Waiting for start gate block…";
+  }
+  function tick(){
+    if(startMs != null && finishMs == null){
+      timeDisplay.textContent = fmt(liveElapsed);
+      raf = requestAnimationFrame(tick);
+    }
+  }
+
+  // Vernier device + sensor mapping
+  let device = null;
+  let sensors = [];
+  let startSensor = null;
+  let finishSensor = null;
+
+  // For detecting edges (blocked/unblocked transitions)
+  const lastValueBySensorId = new Map();
+
+  function setConnectedUI(connected){
+    disconnectBtn.disabled = !connected;
+    startSensorSel.disabled = !connected;
+    finishSensorSel.disabled = !connected;
+    modeSel.disabled = !connected;
+    armBtn.disabled = !connected;
+    resetBtn.disabled = !connected;
+  }
+
+  function populateSensorDropdowns(){
+    startSensorSel.innerHTML = "";
+    finishSensorSel.innerHTML = "";
+
+    sensors.forEach((s, idx) => {
+      const name = `${s.name || "Sensor"} (${s.unit || "unitless"})`;
+      const opt1 = document.createElement("option");
+      opt1.value = String(idx);
+      opt1.textContent = name;
+      const opt2 = opt1.cloneNode(true);
+      startSensorSel.appendChild(opt1);
+      finishSensorSel.appendChild(opt2);
+    });
+
+    // Best-effort defaults: pick items containing "Gate 1" / "Gate 2" or "Gate"
+    const findIdx = (re) => sensors.findIndex(s => re.test(String(s.name || "")));
+    let sIdx = findIdx(/gate\s*1|photogate\s*1|gate\s*a/i);
+    let fIdx = findIdx(/gate\s*2|photogate\s*2|gate\s*b/i);
+
+    if (sIdx < 0) sIdx = findIdx(/gate/i);
+    if (fIdx < 0) fIdx = (sIdx >= 0 ? sIdx : 0);
+
+    startSensorSel.value = String(Math.max(0, sIdx));
+    finishSensorSel.value = String(Math.max(0, fIdx));
+
+    startSensor = sensors[Number(startSensorSel.value)];
+    finishSensor = sensors[Number(finishSensorSel.value)];
+
+    timerStateEl.textContent = "Connected. Set sensors (if needed), then Arm.";
+  }
+
+  function bindSensorEvents(){
+    sensors.forEach((s) => {
+      s.on("value-changed", (sensor) => {
+        // Many Vernier sensors send numbers; for photogate state you’ll typically see 0/1 or similar.
+        // We'll treat "blocked" as value > 0.5 unless it’s already boolean.
+        const raw = sensor.value;
+        const blocked = (typeof raw === "boolean") ? raw : (Number(raw) > 0.5);
+
+        // Update UI if this is the selected sensors
+        if (sensor === startSensor) startStateEl.textContent = blocked ? "BLOCKED" : "CLEAR";
+        if (sensor === finishSensor) finishStateEl.textContent = blocked ? "BLOCKED" : "CLEAR";
+
+        // Edge detection: only act on CLEAR -> BLOCKED transitions
+        const key = sensor.id || sensor.name || sensor.uuid || sensor; // best-effort
+        const last = lastValueBySensorId.get(key);
+        lastValueBySensorId.set(key, blocked);
+
+        if (last === undefined) return; // first reading, don't trigger
+        const risingEdge = (last === false && blocked === true);
+        if (!risingEdge) return;
+
+        if (!armed) return;
+
+        const mode = modeSel.value;
+
+        if (startMs == null){
+          // Start trigger:
+          startMs = performance.now();
+          timerStateEl.textContent = "Started. Waiting for finish gate block…";
+          // start live timer
+          if (raf) cancelAnimationFrame(raf);
+          const loop = () => {
+            if (startMs != null && finishMs == null){
+              liveElapsed = performance.now() - startMs;
+              timeDisplay.textContent = fmt(liveElapsed);
+              raf = requestAnimationFrame(loop);
+            }
+          };
+          raf = requestAnimationFrame(loop);
+          return;
+        }
+
+        if (finishMs == null){
+          // Finish trigger:
+          // In sameGate mode, allow finish from same chosen sensor.
+          const isFinishSensor = (sensor === finishSensor) || (mode === "sameGate" && sensor === startSensor);
+          if (!isFinishSensor) return;
+
+          finishMs = performance.now();
+          const elapsed = Math.max(0, Math.floor(finishMs - startMs));
+          timeDisplay.textContent = fmt(elapsed);
+          timerStateEl.textContent = "Finished ✔ (Save run)";
+          armed = false;
+          if (raf) cancelAnimationFrame(raf);
+          raf = null;
+        }
+      });
+    });
+  }
+
+  // Buttons
+  connectBtn.addEventListener("click", async () => {
+    try{
+      statusEl.textContent = "Opening chooser…";
+      // Vernier library: must be called in a user gesture
+      device = await godirect.selectDevice(true);
+      deviceNameEl.textContent = device?.name || "Go Direct device";
+
+      // device.sensors should be populated; defaults vary by device
+      sensors = device.sensors || [];
+      if (!sensors.length){
+        statusEl.textContent = "Connected, but no sensors found";
+        return;
+      }
+
+      statusEl.textContent = "Connected";
+      setConnectedUI(true);
+
+      populateSensorDropdowns();
+      bindSensorEvents();
+
+    }catch(e){
+      console.error(e);
+      statusEl.textContent = "Not connected";
+      alert("Could not connect. Make sure you're using Chrome/Edge with Bluetooth enabled, then try again.");
+    }
+  });
+
+  disconnectBtn.addEventListener("click", async () => {
+    try{
+      // Best-effort: library devices often have close()/disconnect(). If not, just refresh.
+      if (device && typeof device.disconnect === "function") await device.disconnect();
+    }catch(e){
+      console.warn(e);
+    }finally{
+      device = null; sensors = []; startSensor = null; finishSensor = null;
+      statusEl.textContent = "Not connected";
+      deviceNameEl.textContent = "—";
+      setConnectedUI(false);
+      startStateEl.textContent = "?";
+      finishStateEl.textContent = "?";
+      resetTimingUI();
+    }
+  });
+
+  startSensorSel.addEventListener("change", () => {
+    startSensor = sensors[Number(startSensorSel.value)];
+    resetTimingUI();
+  });
+  finishSensorSel.addEventListener("change", () => {
+    finishSensor = sensors[Number(finishSensorSel.value)];
+    resetTimingUI();
+  });
+  modeSel.addEventListener("change", resetTimingUI);
+
+  armBtn.addEventListener("click", arm);
+  resetBtn.addEventListener("click", resetTimingUI);
+
+  saveBtn.addEventListener("click", () => {
+    // Save whatever is currently shown, but only if we have a finished time
+    // (finishMs must exist OR we treat displayed as final if timer says finished)
+    if (startMs == null || finishMs == null){
+      return alert("No finished run yet. Arm, then trigger start and finish.");
+    }
+    const ms = Math.max(0, Math.floor(finishMs - startMs));
+    const label = (labelInput.value || "").trim() || `Run ${runs.length+1}`;
+    runs.unshift({ label, ms, time: fmt(ms), ts: Date.now() });
+    saveRuns();
+    renderRuns();
+    labelInput.value = "";
+    timerStateEl.textContent = "Saved ✔  (Arm for next run)";
+  });
+
+  exportBtn.addEventListener("click", exportCSV);
+  clearBtn.addEventListener("click", () => {
+    if(!confirm("Clear all saved runs?")) return;
+    runs = []; saveRuns(); renderRuns();
+  });
+
+  // Init
+  setConnectedUI(false);
+  renderRuns();
+</script>
+</body>
+</html>
